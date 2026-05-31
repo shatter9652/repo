@@ -1,0 +1,57 @@
+name: Build Arch Repo
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "59 */23 * * *"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  repo:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl jq gnupg unzip pacman-package-manager || true
+
+      - name: Prepare repo dir
+        run: |
+          mkdir -p repo/os/x86_64
+
+      - name: Download packages from build repo
+        run: |
+          API="https://api.github.com/repos/shatter9652/makepkg_generator/releases"
+
+          curl -s "$API" | jq -r '
+            .[] | .assets[] |
+            select(.name | endswith(".pkg.tar.zst")) |
+            .browser_download_url
+          ' > urls.txt
+
+          while read url; do
+            curl -L "$url" -o repo/os/x86_64/$(basename "$url")
+          done < urls.txt
+
+      - name: Create repo DB
+        run: |
+          cd repo/os/x86_64
+          rm -f custom.db.tar.zst custom.files.tar.zst
+          repo-add custom.db.tar.zst *.pkg.tar.zst
+      
+      - name: Import key
+        run: |
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+
+      - name: Sign repo
+        run: |
+          cd repo/os/x86_64
+          gpg --detach-sign --armor custom.db.tar.zst
+          gpg --detach-sign --armor custom.files.tar.zst
